@@ -19,6 +19,7 @@ It is based on [ClaimLens](https://github.com/steventeng2022/claimlens), a Tradi
 - Suggests search words and links to Google Fact Check, Snopes, Full Fact, Google Scholar and Wikipedia.
 - Sets each claim's status from the sources you add: supported, contradicted, sources disagree, missing context, out of date or no evidence yet.
 - Copies the report as Markdown and keeps the last 12 reports in the browser.
+- Saves a selected claim as a local PNG, with its reader-added-source status, up to three source names, an explicit no-verdict disclaimer, and an example marker where applicable. A matching text description can be copied or selected. Long text wraps; if a single image would be too large, the description is still available.
 
 ClaimLens does not decide what is true. A warning sign means "worth checking", not "false".
 

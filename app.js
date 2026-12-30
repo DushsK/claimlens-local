@@ -27,6 +27,144 @@ let current = null;
 
 // ---------- Helpers ----------
 
+const IMAGE_DISCLAIMER = 'Each status comes from the sources the reader added. It is not a verdict.';
+const IMAGE_STYLES = {
+  heading: { font: '700 32px sans-serif', lineHeight: 44, color: '#0e6b4f' },
+  example: { font: '700 26px sans-serif', lineHeight: 36, color: '#845226' },
+  claim: { font: '600 30px sans-serif', lineHeight: 42, color: '#13211d' },
+  status: { font: '700 26px sans-serif', lineHeight: 36, color: '#13211d' },
+  sources: { font: '600 24px sans-serif', lineHeight: 34, color: '#13211d' },
+  source: { font: '400 24px sans-serif', lineHeight: 34, color: '#13211d' },
+  disclaimer: { font: '600 24px sans-serif', lineHeight: 36, color: '#13211d' }
+};
+
+function imageCardSections(claim, isDemo) {
+  const names = claim.evidence.slice(0, 3).map(item => item.title);
+  const sections = [{ role: 'heading', text: 'ClaimLens — Reader’s report' }];
+  if (isDemo) sections.push({ role: 'example', text: 'EXAMPLE REPORT — original example sources are made up.' });
+  sections.push(
+    { role: 'claim', text: `Claim: ${claim.text}` },
+    { role: 'status', text: `Status from reader-added sources: ${claimStatus(claim).label}` },
+    { role: 'sources', text: names.length ? `Source names (${names.length} of ${claim.evidence.length} shown):` : 'Source names: none added.' }
+  );
+  for (const name of names) sections.push({ role: 'source', text: `• ${name}` });
+  sections.push({ role: 'disclaimer', text: IMAGE_DISCLAIMER });
+  return sections;
+}
+
+function imageDescription(claim, isDemo) {
+  return imageCardSections(claim, isDemo).map(section => section.text).join('\n');
+}
+
+// Wrap at word boundaries when possible; split a long word by whole
+// graphemes (or code points on older browsers), never by UTF-16 units.
+function wrapImageText(ctx, text, width) {
+  const lines = [];
+  const segmenter = typeof Intl.Segmenter === 'function'
+    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+  for (const paragraph of text.split(/\r\n|\r|\n/)) {
+    let line = '';
+    for (const word of paragraph.match(/\S+/gu) || []) {
+      const next = line ? `${line} ${word}` : word;
+      if (ctx.measureText(next).width <= width) {
+        line = next;
+        continue;
+      }
+      if (line) { lines.push(line); line = ''; }
+      const letters = segmenter ? segmenter.segment(word) : word;
+      for (const item of letters) {
+        const letter = typeof item === 'string' ? item : item.segment;
+        if (line && ctx.measureText(line + letter).width > width) {
+          lines.push(line);
+          line = '';
+        }
+        if (ctx.measureText(letter).width > width) throw new RangeError('Image text does not fit');
+        line += letter;
+      }
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
+function renderClaimImage(claim, isDemo) {
+  const sections = imageCardSections(claim, isDemo);
+  // A single PNG has browser-dependent size limits. Keep the text
+  // description complete and report oversized cards rather than clipping.
+  if (sections.reduce((length, section) => length + section.text.length, 0) > 30000) {
+    throw new RangeError('Image text does not fit');
+  }
+  const canvas = document.createElement('canvas');
+  const padding = 56, gap = 14, maxHeight = 12000;
+  canvas.width = 960;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas unavailable');
+  const blocks = sections.map(section => {
+    const style = IMAGE_STYLES[section.role];
+    ctx.font = style.font;
+    return { style, lines: wrapImageText(ctx, section.text, canvas.width - 2 * padding) };
+  });
+  const height = padding * 2 + blocks.reduce((total, block) => total + block.lines.length * block.style.lineHeight + gap, 0) - gap;
+  if (height > maxHeight) throw new RangeError('Image text does not fit');
+  canvas.height = height;
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#0e6b4f';
+  ctx.fillRect(0, 0, canvas.width, 12);
+  ctx.textBaseline = 'top';
+  let y = padding;
+  for (const { style, lines } of blocks) {
+    ctx.font = style.font;
+    ctx.fillStyle = style.color;
+    for (const line of lines) {
+      ctx.fillText(line, padding, y);
+      y += style.lineHeight;
+    }
+    y += gap;
+  }
+  return canvas;
+}
+
+function saveClaimImage(claim, index, isDemo) {
+  try {
+    const canvas = renderClaimImage(claim, isDemo);
+    canvas.toBlob(blob => {
+      if (!blob) { showToast('Image unavailable. Copy the description instead.'); return; }
+      let url;
+      try {
+        url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `claimlens-claim-${index + 1}.png`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        showToast('Image ready to download');
+      } catch {
+        showToast('Image download unavailable. Copy the description instead.');
+      } finally {
+        if (url) setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+    }, 'image/png');
+  } catch (error) {
+    showToast(error instanceof RangeError
+      ? 'This claim is too long for one image. Copy the description or split the text.'
+      : 'Image unavailable. Copy the description instead.');
+  }
+}
+
+async function copyImageDescription(claim, index, isDemo) {
+  try {
+    await navigator.clipboard.writeText(imageDescription(claim, isDemo));
+    showToast('Image description copied');
+  } catch {
+    const field = $(`#image-description-${index}`);
+    field?.focus();
+    field?.select();
+    showToast('Your browser blocked copying. Select the description instead.');
+  }
+}
+
 function escapeHTML(value) {
   return String(value).replace(/[&<>'"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[c]));
 }
@@ -125,9 +263,16 @@ function formHTML(claim, index) {
       </form>
     </details>
     <div class="claim-actions">
+      <button class="share-btn" type="button" data-action="save-image">Save image</button>
       <button class="text-btn" type="button" data-action="toggle-opinion">${claim.opinion ? 'Mark as a claim' : 'Mark as opinion'}</button>
       <button class="text-btn" type="button" data-action="remove-claim">Remove claim</button>
-    </div>`;
+    </div>
+    <details class="image-description">
+      <summary>Image description</summary>
+      <label class="field-label" for="image-description-${index}">Text description to copy with the image</label>
+      <textarea class="field" id="image-description-${index}" rows="5" readonly>${escapeHTML(imageDescription(claim, current.isDemo))}</textarea>
+      <button class="text-btn" type="button" data-action="copy-image-description">Copy image description</button>
+    </details>`;
 }
 
 function claimHTML(claim, index) {
@@ -279,7 +424,11 @@ $('#claimsList').addEventListener('click', event => {
   const index = Number(button.closest('[data-claim]').dataset.claim);
   const claim = current.claims[index];
   const { action, source } = button.dataset;
-  if (action === 'remove-source') {
+  if (action === 'save-image') {
+    saveClaimImage(claim, index, current.isDemo);
+  } else if (action === 'copy-image-description') {
+    return copyImageDescription(claim, index, current.isDemo);
+  } else if (action === 'remove-source') {
     claim.evidence.splice(source, 1);
     const saved = updateReport();
     restoreClaimFocus($(`[data-claim="${index}"] summary`));

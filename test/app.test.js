@@ -75,6 +75,7 @@ function loadApp({ writeFails = false, readFails = false, initialTheme = null, p
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8'), context);
   return {
     element, document, storage, copied, location, historyEntries,
+    evaluate: script => vm.runInContext(script, context),
     triggerColorSchemeChange: matches => mediaListener?.({ matches }),
     navigateToHash(hash) {
       location.hash = hash;
@@ -85,11 +86,11 @@ function loadApp({ writeFails = false, readFails = false, initialTheme = null, p
 
 const example = 'The imaginary library opened a new reading room.';
 
-function submitSource(app) {
+function submitSource(app, fields = { title: 'Sample source', url: '', relationship: 'supports', excerpt: '' }) {
   app.element('#claimsList').listeners.submit({
     preventDefault() {},
     target: {
-      fields: Object.entries({ title: 'Sample source', url: '', relationship: 'supports', excerpt: '' }),
+      fields: Object.entries(fields),
       closest: () => ({ dataset: { claim: '0' } })
     }
   });
@@ -210,4 +211,53 @@ test('missing report hash falls back to home and shows a clear message', () => {
   assert.equal(app.element('#home').classList.contains('active-view'), true);
   assert.equal(app.location.hash, '#home');
   assert.match(app.element('#toast').textContent, /no longer available/i);
+});
+
+
+
+test('a claim offers image export and a description limited to the first three source names', async () => {
+  const app = loadApp();
+  app.element('#claimInput').value = example;
+  app.element('#analyzeBtn').listeners.click();
+  for (const [title, relationship] of [
+    ['Sample A', 'supports'], ['Sample B', 'context'], ['Sample C', 'outdated'],
+    ['Sample D', 'contradicts']
+  ]) {
+    submitSource(app, { title, relationship, url: '', excerpt: '' });
+  }
+  const html = app.element('#claimsList').innerHTML;
+  assert.match(html, /data-action="save-image">Save image<\/button>/);
+  const description = html.match(/<textarea[^>]*id="image-description-0"[^>]*>([\s\S]*?)<\/textarea>/)?.[1];
+  assert.ok(description);
+  assert.match(description, /imaginary library opened a new reading room/);
+  assert.match(description, /Sources disagree/);
+  for (const title of ['Sample A', 'Sample B', 'Sample C']) assert.match(description, new RegExp(title));
+  assert.doesNotMatch(description, /Sample D/);
+  assert.match(description, /Each status comes from the sources the reader added\. It is not a verdict\./);
+  assert.doesNotMatch(description, /EXAMPLE REPORT/);
+
+  const button = { dataset: { action: 'copy-image-description' }, closest: () => ({ dataset: { claim: '0' } }) };
+  await app.element('#claimsList').listeners.click({ target: { closest: () => button } });
+  assert.match(app.copied[0], /Each status comes from the sources the reader added/);
+  assert.doesNotMatch(app.copied[0], /Sample D/);
+});
+
+test('example image descriptions mark the report as an example', () => {
+  const app = loadApp();
+  app.element('#claimInput').value = app.evaluate('DEMO_TEXT');
+  app.element('#analyzeBtn').listeners.click();
+  const html = app.element('#claimsList').innerHTML;
+  const description = html.match(/<textarea[^>]*id="image-description-0"[^>]*>([\s\S]*?)<\/textarea>/)?.[1];
+  assert.ok(description);
+  assert.match(description, /EXAMPLE REPORT/);
+  assert.match(description, /Each status comes from the sources the reader added\. It is not a verdict\./);
+});
+
+test('long words wrap without losing characters', () => {
+  const app = loadApp();
+  const word = 'abcdefghijklmno'.repeat(4);
+  const lines = Array.from(app.evaluate(`wrapImageText({ measureText: text => ({ width: [...text].length * 10 }) }, ${JSON.stringify(word)}, 100)`));
+  assert.equal(lines.join(''), word);
+  assert.ok(lines.every(line => [...line].length <= 10));
+  assert.ok(lines.length > 1);
 });

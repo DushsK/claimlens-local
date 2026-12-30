@@ -39,7 +39,12 @@ body.dark .input-card{border-color:#46554d}
 .add-source .wide{grid-column:1/-1}
 .add-source select.field{background:var(--white)}
 .add-source .primary-btn{width:max-content;padding:10px 20px}
-.claim-actions{display:flex;gap:20px;margin-top:22px}
+.claim-actions{display:flex;flex-wrap:wrap;align-items:center;gap:20px;margin-top:22px}
+.image-description{margin-top:14px;color:var(--muted);font-size:13px}
+.image-description summary{cursor:pointer;font-weight:600;margin-bottom:8px}
+.image-description textarea{resize:vertical;line-height:1.5;min-height:100px}
+.image-description textarea:focus{outline:2px solid var(--green)}
+.image-description .text-btn{padding:4px 0;text-decoration:underline;text-underline-offset:3px}
 .claim-actions .text-btn{padding:0;font-size:13px;text-decoration:underline;text-underline-offset:3px}
 .remove-source{border:0;background:none;padding:0;color:var(--muted);font-size:12px;text-decoration:underline}
 .evidence-foot{display:flex;justify-content:space-between;gap:12px}
@@ -58,7 +63,7 @@ body.dark .checks strong{color:#ffd29f}
 .history-delete:hover,.history-clear-btn:hover{color:var(--red);border-color:var(--red)}
 body.dark .history-delete:hover,body.dark .history-clear-btn:hover{color:#ffb8ae;border-color:#ffb8ae}
 @media print{
-.topbar,nav,.analysis-head,button,.primary-btn,.search-row,.search-links,.add-source,.add-source form,.claim-actions,.remove-source,form,.toast{display:none}
+.topbar,nav,.analysis-head,button,.primary-btn,.search-row,.search-links,.add-source,.add-source form,.claim-actions,.image-description,.remove-source,form,.toast{display:none}
 .evidence-card a[href^="http://"],.evidence-card a[href^="https://"]{min-width:0;overflow-wrap:anywhere;word-break:break-word}
 .evidence-card a[href^="http://"]::after,.evidence-card a[href^="https://"]::after{content:" (" attr(href) ")";overflow-wrap:anywhere;word-break:break-word}
 .claim-card{break-inside:avoid;page-break-inside:avoid}
