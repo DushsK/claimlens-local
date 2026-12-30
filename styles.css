@@ -21,11 +21,30 @@ body.dark .input-card{border-color:#46554d}
 :focus-visible{outline:2px solid var(--green);outline-offset:2px}
 /* Keep restored focus clear of the sticky header and mobile navigation. */
 #claimsList :focus{scroll-margin-block:88px}
+.claim-top h3{overflow-wrap:anywhere}
+#claimEditor{width:min(540px,94%);max-height:90dvh;padding:clamp(18px,4vw,30px);background:var(--white);color:var(--ink);border:1px solid var(--line);box-shadow:var(--shadow)}
+#claimEditor::backdrop{background:rgba(10,23,18,.5)}
+#claimEditor h2{font-size:27px;margin-bottom:20px}
+#claimEditor .field{display:block;resize:vertical;font-size:16px;line-height:1.5}
+#claimEditor p{font-size:14px;line-height:1.5;margin:0}
+#splitOptions:not([hidden]),.edit-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px}
+#splitOptions,#secondPart,#claimEditor #editSources{margin-top:14px}
+#splitOptions .share-btn{margin:0}
+#splitOptions p{flex:1 1 200px}
+#editSources{background:var(--green2);padding:12px}
+.edit-actions{justify-content:flex-end;margin-top:22px}
+.edit-actions .primary-btn{width:auto;padding:10px 20px}
+.edit-actions .text-btn{color:var(--ink)}
+@media print{#claimEditor,#claimEditor::backdrop{display:none}}
 .status.contradicted{color:var(--red);background:#fbe9e6}
 .status.opinion{color:#5f6864;background:#edf0ee}
 .checks{list-style:none;margin:0 0 24px;padding:0}
 .checks li{display:grid;grid-template-columns:180px 1fr;gap:14px;padding:9px 0;border-bottom:1px solid var(--line);font-size:14px}
 .checks strong{color:#965015}
+.checks .found{display:block;color:var(--muted);overflow-wrap:anywhere}
+/* Underlined as well as tinted, so colour is not the only cue. */
+.claim-top mark{color:inherit;background:#fff1c4;text-decoration:underline 2px #c96a26;text-underline-offset:4px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.claim-top sup{display:inline-block;padding:0 2px;font:700 11px/1 'Noto Sans',sans-serif;vertical-align:super;text-decoration:none;user-select:none;-webkit-user-select:none}
 .search-row{margin-bottom:26px}
 .search-row .field{max-width:360px}
 .search-links{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
@@ -51,6 +70,8 @@ body.dark .input-card{border-color:#46554d}
 body.dark .status.contradicted{color:#ffb8ae;background:#4a211c}
 body.dark .status.opinion{color:#d4ddd8;background:#2a3530}
 body.dark .checks strong{color:#ffd29f}
+body.dark .claim-top mark{background:#4b2d18;text-decoration-color:#ffd29f}
+body.dark .toast{color:var(--paper)}
 /* A backdrop-filter would pin the fixed bottom menu to the top bar instead of the screen. */
 @media(max-width:800px){.topbar{backdrop-filter:none;background:var(--paper)}body.dark .topbar{background:var(--paper)}.icon-btn{margin-left:auto}.checks li{grid-template-columns:1fr;gap:2px}.add-source form{grid-template-columns:1fr}}
 .input-card textarea{padding-top:4px}
@@ -84,4 +105,5 @@ body.dark .status.misleading{color:#965015;background:var(--yellow)}
 body.dark .status.unverified,body.dark .status.opinion{color:#5f6864;background:#edf0ee}
 body.dark .status.contradicted{color:var(--red);background:#fbe9e6}
 body.dark .checks strong{color:#965015}
+body.dark .claim-top mark{background:#fff1c4;text-decoration-color:#c96a26}
 }

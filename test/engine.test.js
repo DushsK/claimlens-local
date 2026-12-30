@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { extractClaims, splitSentences, keywords, claimStatus, searchLinks, webAddress, toMarkdown, MAX_CLAIMS } = require('../engine.js');
+const { extractClaims, notEnglish, findMatches, findFlags, splitSentences, keywords, claimStatus, searchLinks, webAddress, toMarkdown, MAX_CLAIMS } = require('../engine.js');
 
 const claimWith = (...relationships) => ({ text: 'x', flags: [], evidence: relationships.map(relationship => ({ title: 't', relationship })) });
 
@@ -231,4 +231,77 @@ test('ignores navigation prompts without dropping claims about reader activity',
   const result = extractClaims([...prompts, ...facts].join('\n'));
   assert.deepEqual(result.claims.map(claim => claim.text), facts);
   assert.equal(result.skipped, 0);
+});
+
+test('text mostly in another writing system is not English', () => {
+  for (const text of [
+    '新研究證明咖啡有效。', '新研究證明 iPhone 有效。', '新しい研究でコーヒーの効果が証明された。', '새로운 연구가 커피의 효과를 증명했다.',
+    'Новое исследование доказало пользу кофе.', 'دراسة جديدة تثبت فائدة القهوة.', 'नई स्टडी ने साबित किया कि कॉफी असरदार है।',
+    '新研究證明咖啡有效。 #coffee https://example.com/a-long-english-address'
+  ]) assert.equal(notEnglish(text), 'other-script', text);
+});
+
+test('other languages in Latin letters are not English', () => {
+  for (const text of [
+    'Los precios subieron. El banco actuó ayer.', 'Os preços subiram. O banco agiu ontem.', 'Les prix ont augmenté. La banque a réagi hier.',
+    'I prezzi sono aumentati. La banca ha agito ieri.', 'Die Preise sind wieder gestiegen. Die Bank hat nicht reagiert.',
+    'De prijzen zijn gestegen. De bank heeft gisteren ingegrepen.', 'Fiyatlar arttı ve banka dün harekete geçti.',
+    'Harga yang naik tidak akan turun.', 'Giá đã tăng. Ngân hàng đã hành động hôm qua.',
+    // No word here is on a list, but English text this long would have some common words.
+    'Bei ilipanda sana jana. Benki kuu ilichukua hatua haraka. Wananchi wengi walifurahi kusikia habari hizo. Serikali ilisema itasaidia wakulima wadogo wote nchini.'
+  ]) assert.equal(notEnglish(text), 'other-language', text);
+});
+
+test('English with foreign names or words is still English', () => {
+  for (const text of [
+    'Bitcoin hits record high', 'Coffee prevents cancer', 'Real Madrid beat Paris Saint-Germain 3-1', 'Los Angeles and Las Vegas flood', 'El Niño hits Peru',
+    'Banco de la Nación raised rates.', 'The restaurant La Casa de los Niños closed.', 'José García met François Müller in São Paulo.', 'Élodie said Émile agreed.',
+    'The naïve café owner lost his résumé.', 'He said "no pasarán" and left.', 'It costs $5 per person per day.', 'The UN said the UN met.',
+    'The word 新聞 means news in Chinese.', 'Tokyo (東京) is the capital of Japan.', '𝗕𝗿𝗲𝗮𝗸𝗶𝗻𝗴: 𝘁𝗵𝗲 𝗯𝗮𝗻𝗸 𝗵𝗮𝘀 𝗳𝗮𝗶𝗹𝗲𝗱.', '5,000 👍'
+  ]) assert.equal(notEnglish(text), '', text);
+});
+
+test('a post that is half English gets no note', () => {
+  for (const text of [
+    'The bank raised rates today and people are angry. El banco subió las tasas hoy y la gente está enojada.',
+    'Prices rose again and the bank did nothing. Les prix ont encore augmenté et la banque n\'a rien fait.',
+    'The price of bread will go up. Der Preis für Brot wird steigen.',
+    'Breaking news from the capital. 首都發生重大新聞。'
+  ]) assert.equal(notEnglish(text), '', text);
+});
+
+test('the language check stays fast on long unusual text', () => {
+  const start = Date.now();
+  for (const text of [' '.repeat(50000), 'A'.repeat(50000), 'A de '.repeat(10000), 'é'.repeat(50000), "a'".repeat(25000), 'A' + ' de'.repeat(16000)]) notEnglish(`Word ${text} word`);
+  assert.ok(Date.now() - start < 2000);
+});
+
+const found = text => findMatches(text).map(match => `${match.id}: ${text.slice(match.start, match.end)}`);
+
+test('each sign knows which words caused it', () => {
+  assert.deepEqual(found('New research proves that coffee improves memory by 40%'),
+    ['recency: New research', 'vague-source: research proves', 'cause: improves', 'number: 40%']);
+  assert.deepEqual(findMatches('It fell by 40% and 1.5 million'), [{ id: 'number', start: 11, end: 14 }, { id: 'number', start: 19, end: 30 }]);
+  assert.deepEqual(found('The sky is blue'), []);
+});
+
+test('word positions are right after ignored text', () => {
+  assert.deepEqual(found('On October 1, 2024 the B12 trial cost $5'), ['date: October 1, 2024', 'number: $5']);
+  assert.deepEqual(found('In 2019 and in 2020, 30 people with COVID-19 left'), ['date: 2019', 'date: 2020', 'number: 30']);
+});
+
+test('matches of one sign that overlap or touch become one', () => {
+  assert.deepEqual(found('Prices rose 40 percent'), ['number: 40 percent']);
+  assert.deepEqual(found('Everyone knows it’s 100% safe').filter(item => /absolute|common/.test(item)),
+    ['absolute: Everyone', 'common-knowledge: Everyone knows', 'absolute: 100%']);
+});
+
+test('curly quotes, emoji and accents do not move the positions', () => {
+  assert.deepEqual(found('🔥 “Zoë” won’t say: it’s common knowledge that Café Nº 5 kills'), ['common-knowledge: it’s common knowledge', 'number: 5', 'cause: kills']);
+});
+
+test('the signs are the same as the marked words', () => {
+  for (const text of ['Experts say it always works', 'Share this now!', 'It opened in 2019', 'A third of adults skip breakfast']) {
+    assert.deepEqual([...new Set(findMatches(text).map(match => match.id))].sort(), findFlags(text).sort());
+  }
 });

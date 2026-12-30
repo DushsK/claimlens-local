@@ -1,4 +1,4 @@
-const { extractClaims, claimStatus, searchLinks, webAddress, toMarkdown, RULES, RELATIONSHIPS } = ClaimLensEngine;
+const { extractClaims, notEnglish, findMatches, claimStatus, searchLinks, webAddress, toMarkdown, RULES, RELATIONSHIPS } = ClaimLensEngine;
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
@@ -242,9 +242,46 @@ function linksHTML(query) {
   return searchLinks(query).map(site => `<a href="${escapeHTML(site.url)}" target="_blank" rel="noopener noreferrer">${site.name} ↗</a>`).join('');
 }
 
+function signsOf(claim) {
+  return claim.opinion ? [] : RULES.filter(rule => claim.flags.includes(rule.id));
+}
+
+function matchesOf(claim) {
+  const ids = signsOf(claim).map(rule => rule.id);
+  return findMatches(claim.text).filter(match => ids.includes(match.id));
+}
+
+// Marks the words that caused each sign. The number after them is the number of the sign in the list below.
+function claimTextHTML(claim) {
+  const signs = signsOf(claim).map(rule => rule.id);
+  const matches = matchesOf(claim);
+  const cuts = [...new Set([0, claim.text.length, ...matches.flatMap(match => [match.start, match.end])])].sort((a, b) => a - b);
+  let html = '';
+  let open = false;
+  cuts.forEach((cut, i) => {
+    const ending = matches.filter(match => match.end === cut).map(match => signs.indexOf(match.id) + 1).sort((a, b) => a - b);
+    // The list says the same in words, so a screen reader skips the number.
+    if (ending.length) html += `<sup aria-hidden="true">${ending.join(',')}</sup>`;
+    const marked = matches.some(match => match.start <= cut && cut < match.end);
+    if (open && !marked) html += '</mark>';
+    if (!open && marked) html += '<mark>';
+    open = marked;
+    html += escapeHTML(claim.text.slice(cut, cuts[i + 1] ?? cut));
+  });
+  return html;
+}
+
+function checksHTML(claim) {
+  const matches = matchesOf(claim);
+  return signsOf(claim).map((rule, i) => {
+    const words = [...new Set(matches.filter(match => match.id === rule.id).map(match => claim.text.slice(match.start, match.end)))];
+    return `<li><strong>${i + 1}. ${rule.label}</strong><span>${rule.ask}${words.length ? ` <span class="found">Found: ${words.map(word => `“${escapeHTML(word)}”`).join(', ')}</span>` : ''}</span></li>`;
+  }).join('');
+}
+
 function toolsHTML(claim, index) {
-  const checks = RULES.filter(rule => claim.flags.includes(rule.id));
-  return `${checks.length ? `<div class="evidence-label">What to check</div><ul class="checks">${checks.map(rule => `<li><strong>${rule.label}</strong><span>${rule.ask}</span></li>`).join('')}</ul>` : ''}
+  const checks = checksHTML(claim);
+  return `${checks ? `<div class="evidence-label">What to check</div><ul class="checks">${checks}</ul>` : ''}
     <div class="search-row">
       <label class="field-label" for="query-${index}">Search words</label>
       <input class="field" id="query-${index}" data-query value="${escapeHTML(claim.query)}">
@@ -266,6 +303,7 @@ function formHTML(claim, index) {
     <div class="claim-actions">
       <button class="share-btn" type="button" data-action="save-image">Save image</button>
       <button class="text-btn" type="button" data-action="toggle-opinion">${claim.opinion ? 'Mark as a claim' : 'Mark as opinion'}</button>
+      <button class="text-btn" type="button" data-action="edit-claim">Edit or split</button>
       <button class="text-btn" type="button" data-action="remove-claim">Remove claim</button>
     </div>
     <details class="image-description">
@@ -281,7 +319,7 @@ function claimHTML(claim, index) {
   const tone = { SUPPORTED: 'supported', CONTRADICTED: 'contradicted', UNVERIFIED: 'unverified', OPINION: 'opinion' }[status] || 'misleading';
   const showEvidence = !claim.opinion || claim.evidence.length;
   return `<article class="claim-card" data-claim="${index}">
-    <div class="claim-top"><span class="claim-num">Claim ${index + 1}</span><h3>${escapeHTML(claim.text)}</h3><span class="status ${tone}">${escapeHTML(label)}</span></div>
+    <div class="claim-top"><span class="claim-num">Claim ${index + 1}</span><h3>${claimTextHTML(claim)}</h3><span class="status ${tone}">${escapeHTML(label)}</span></div>
     <div class="claim-body">
       ${!claim.opinion ? toolsHTML(claim, index) : ''}
       ${showEvidence ? `<div class="evidence-label">Sources (${claim.evidence.length})</div>
@@ -304,6 +342,7 @@ function renderReport() {
 
   const notes = [];
   if (current.isDemo) notes.push('This is an example. The sources are made up to show how a report works.');
+  if (current.notEnglish) notes.push('This text does not look like English. The warning signs only work for English, so a claim without one may still need checking.');
   if (current.pressure) notes.push('This post pushes you to share it. Check it first.');
   if (current.skipped) notes.push(`This is a long text, so ${current.skipped} more ${current.skipped === 1 ? 'sentence is' : 'sentences are'} not listed. Paste it in parts to see the rest.`);
   $('#reportNotes').innerHTML = notes.map(note => `<div class="demo-flag">${note}</div>`).join('')
@@ -371,11 +410,14 @@ function analyze() {
   if (webAddress(text) && !/\s/.test(text)) { showToast("ClaimLens can't open links. Paste the text of the post."); $('#claimInput').focus(); return; }
   if (sourceUrl && !webAddress(sourceUrl)) { showToast('The link must start with http:// or https://'); $('#sourceUrl').focus(); return; }
 
+  const language = notEnglish(text);
+  if (language === 'other-script') { showToast('ClaimLens only works with English text.'); $('#claimInput').focus(); return; }
+
   const isDemo = text === DEMO_TEXT;
   const result = isDemo ? { claims: structuredClone(DEMO_CLAIMS), skipped: 0, pressure: false } : extractClaims(text);
   if (!result.claims.length) { showToast('No claims found. Paste at least one full sentence.'); return; }
 
-  const report = { id: Date.now().toString(36), title: text.slice(0, 80), date: new Date().toISOString(), sourceUrl: webAddress(sourceUrl), isDemo, ...result };
+  const report = { id: Date.now().toString(36), title: text.slice(0, 80), date: new Date().toISOString(), sourceUrl: webAddress(sourceUrl), isDemo, notEnglish: Boolean(language), ...result };
   saveReport(report);
   openReport(report);
 }
@@ -414,6 +456,62 @@ $('#claimsList').addEventListener('submit', event => {
   if (saved) showToast('Source added');
 });
 
+const editor = $('#claimEditor');
+const firstClaim = $('#firstClaim');
+const secondClaim = $('#secondClaim');
+let editingIndex;
+
+function editClaim(index) {
+  editingIndex = index;
+  const claim = current.claims[index];
+  firstClaim.value = claim.text;
+  secondClaim.value = '';
+  secondClaim.disabled = true;
+  $('#secondPart').hidden = true;
+  $('#splitOptions').hidden = false;
+  $('#editSources').hidden = !claim.evidence.length;
+  editor.showModal();
+}
+
+$('#cancelEdit').addEventListener('click', () => editor.close());
+$('#splitClaim').addEventListener('click', () => {
+  const at = firstClaim.selectionStart;
+  // If the cursor is at either end, leave the first claim intact for editing.
+  const before = firstClaim.value.slice(0, at).trim();
+  const after = firstClaim.value.slice(at).trim();
+  if (before && after) {
+    firstClaim.value = before;
+    secondClaim.value = after;
+  }
+  $('#splitOptions').hidden = true;
+  $('#secondPart').hidden = false;
+  secondClaim.disabled = false;
+  secondClaim.focus();
+});
+
+$('#editForm').addEventListener('submit', event => {
+  event.preventDefault();
+  const original = current.claims[editingIndex];
+  const fields = secondClaim.disabled ? [firstClaim] : [firstClaim, secondClaim];
+  const empty = fields.find(field => !field.value.trim());
+  if (empty) { empty.value = ''; empty.reportValidity(); return; }
+
+  const claims = fields.map((field, i) => {
+    const text = field.value.replace(/\s+/g, ' ').trim();
+    // Preserve custom search words if the reader hasn't changed the text.
+    if (i === 0 && text === original.text) return original;
+    const base = i === 0 ? original : { evidence: [], opinion: false };
+    return { ...base, text, flags: ClaimLensEngine.findFlags(text), query: ClaimLensEngine.keywords(text) };
+  });
+  current.claims.splice(editingIndex, 1, ...claims);
+  editor.close();
+  const saved = updateReport();
+  const heading = $(`[data-claim="${editingIndex}"] h3`);
+  heading.tabIndex = -1;
+  restoreClaimFocus(heading);
+  if (saved) showToast(claims.length === 2 ? 'Claim split' : 'Claim updated');
+});
+
 function restoreClaimFocus(target) {
   target.focus({ preventScroll: true });
   target.scrollIntoView({ block: 'nearest', behavior: 'instant' });
@@ -434,6 +532,10 @@ $('#claimsList').addEventListener('click', event => {
     const saved = updateReport();
     restoreClaimFocus($(`[data-claim="${index}"] summary`));
     if (saved) showToast('Source removed');
+  } else if (action === 'edit-claim') {
+    // WebKit doesn't focus clicked buttons. Give the dialog a return target on cancel.
+    button.focus({ preventScroll: true });
+    editClaim(index);
   } else if (action === 'toggle-opinion') {
     claim.opinion = !claim.opinion;
     updateReport();
@@ -526,6 +628,7 @@ if (savedTheme === 'dark' || savedTheme === 'light') {
 }
 
 function syncFromHash() {
+  if (editor.open) editor.close();
   const hash = location.hash;
   const savedId = hash.match(/^#report=(.+)$/)?.[1];
   if (savedId) {

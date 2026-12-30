@@ -41,6 +41,8 @@ function loadApp({ writeFails = false, readFails = false, initialTheme = null, p
         },
         addEventListener(name, handler) { this.listeners[name] = handler; },
         querySelector: () => null,
+        showModal() { this.open = true; },
+        close() { this.open = false; },
         focus() { document.activeElement = this; },
         scrollIntoView() {}
       });
@@ -213,7 +215,183 @@ test('missing report hash falls back to home and shows a clear message', () => {
   assert.match(app.element('#toast').textContent, /no longer available/i);
 });
 
+test('text in another writing system gets a message and no report', () => {
+  for (const text of ['新研究證明咖啡有效。', 'Новое исследование доказало пользу кофе. Врачи это подтвердили.']) {
+    const app = loadApp();
+    app.element('#claimInput').value = text;
+    app.element('#analyzeBtn').listeners.click();
+    assert.match(app.element('#toast').textContent, /only works with English/);
+    assert.equal(app.element('#report').classList.contains('active-view'), false);
+    assert.equal(app.storage.size, 0);
+    assert.equal(app.document.activeElement, app.element('#claimInput'));
+  }
+});
 
+test('another language in Latin letters opens with a note that is still there when the report is reopened', () => {
+  const app = loadApp();
+  app.element('#claimInput').value = 'Los precios subieron. El banco actuó ayer.';
+  app.element('#analyzeBtn').listeners.click();
+  assert.equal(app.element('#report').classList.contains('active-view'), true);
+  assert.match(app.element('#reportNotes').innerHTML, /only work for English/);
+
+  const [saved] = JSON.parse(app.storage.get('claimlens-local-history'));
+  const later = loadApp();
+  later.storage.set('claimlens-local-history', JSON.stringify([saved]));
+  later.navigateToHash(`#report=${saved.id}`);
+  assert.match(later.element('#reportNotes').innerHTML, /only work for English/);
+});
+
+test('a report saved before the language check still opens', () => {
+  const app = loadApp();
+  app.element('#claimInput').value = example;
+  app.element('#analyzeBtn').listeners.click();
+  const [{ notEnglish, ...older }] = JSON.parse(app.storage.get('claimlens-local-history'));
+  const later = loadApp();
+  later.storage.set('claimlens-local-history', JSON.stringify([older]));
+  later.navigateToHash(`#report=${older.id}`);
+  assert.match(later.element('#claimsList').innerHTML, /reading room/);
+  assert.doesNotMatch(later.element('#reportNotes').innerHTML, /English/);
+});
+
+test('English text gets no language note', () => {
+  const app = loadApp();
+  for (const text of [example, 'José García said the café in São Paulo is closed.']) {
+    app.element('#claimInput').value = text;
+    app.element('#analyzeBtn').listeners.click();
+    assert.doesNotMatch(app.element('#reportNotes').innerHTML, /English/);
+  }
+});
+
+function headingOf(text, change = report => report) {
+  const app = loadApp();
+  app.element('#claimInput').value = text;
+  app.element('#analyzeBtn').listeners.click();
+  const [report] = JSON.parse(app.storage.get('claimlens-local-history'));
+  const later = loadApp();
+  later.storage.set('claimlens-local-history', JSON.stringify([change(report)]));
+  later.navigateToHash(`#report=${report.id}`);
+  const html = later.element('#claimsList').innerHTML;
+  return { html, heading: html.match(/<h3>(.*?)<\/h3>/s)[1] };
+}
+
+test('the words behind each sign are marked with the number of the sign', () => {
+  const { html, heading } = headingOf('New research proves that coffee improves memory by 40%.');
+  assert.equal(heading, '<mark>New research<sup aria-hidden="true">4</sup> proves<sup aria-hidden="true">2</sup></mark> that coffee ' +
+    '<mark>improves<sup aria-hidden="true">3</sup></mark> memory by <mark>40%<sup aria-hidden="true">1</sup></mark>');
+  assert.match(html, /<strong>2\. Unnamed source<\/strong><span>[^<]* <span class="found">Found: “research proves”<\/span>/);
+});
+
+test('a sign that matches twice marks both places with the same number', () => {
+  const { html, heading } = headingOf('It rose 40% and then 2 million left');
+  assert.equal(heading, 'It rose <mark>40%<sup aria-hidden="true">1</sup></mark> and then <mark>2 million<sup aria-hidden="true">1</sup></mark> left');
+  assert.match(html, /Found: “40%”, “2 million”</);
+});
+
+test('two signs on the same words share one mark', () => {
+  const { heading } = headingOf('He said everyone knows it');
+  assert.equal(heading, 'He said <mark>everyone<sup aria-hidden="true">1</sup> knows<sup aria-hidden="true">2</sup></mark> it');
+});
+
+test('pasted HTML stays text around and inside the marks', () => {
+  const { html, heading } = headingOf('More <img src=x onerror=alert(1)> cures than <b>40%</b> of "drugs" & pills');
+  assert.doesNotMatch(html, /<img|<b>40/);
+  assert.equal(heading.replace(/<sup.*?<\/sup>|<\/?mark>/g, ''), 'More &lt;img src=x onerror=alert(1)&gt; cures than &lt;b&gt;40%&lt;/b&gt; of &quot;drugs&quot; &amp; pills');
+  assert.match(heading, /<mark>/);
+});
+
+test('an opinion has no marks, and a sign saved without a match still shows', () => {
+  assert.doesNotMatch(headingOf('I think it is the best film').html, /<mark>|class="found"/);
+  const { html, heading } = headingOf('It has 40 rooms', report => ({ ...report, claims: [{ ...report.claims[0], flags: ['cause'] }] }));
+  assert.equal(heading, 'It has 40 rooms');
+  assert.match(html, /1\. Cause and effect/);
+  assert.doesNotMatch(html, /class="found"/);
+});
+
+function openEditor(app, index = 0) {
+  const button = { focus() {}, dataset: { action: 'edit-claim' }, closest: () => ({ dataset: { claim: String(index) } }) };
+  app.element('#claimsList').listeners.click({ target: { closest: () => button } });
+}
+
+function saveEdit(app) {
+  app.element('#editForm').listeners.submit({ preventDefault() {} });
+}
+
+test('editing a claim refreshes the checks, search and saved report while keeping its sources', async () => {
+  const app = loadApp();
+  app.element('#claimInput').value = example;
+  app.element('#analyzeBtn').listeners.click();
+  submitSource(app);
+  openEditor(app);
+  assert.equal(app.element('#firstClaim').value, example.slice(0, -1));
+  app.element('#firstClaim').value = '  The library sold 40 tickets  ';
+  saveEdit(app);
+
+  const [report] = JSON.parse(app.storage.get('claimlens-local-history'));
+  assert.equal(report.claims.length, 1);
+  const [claim] = report.claims;
+  assert.equal(claim.text, 'The library sold 40 tickets');
+  assert.deepEqual(claim.flags, ['number']);
+  assert.equal(claim.query, 'library sold tickets');
+  assert.equal(claim.evidence[0].title, 'Sample source');
+  assert.match(app.element('#claimsList').innerHTML, /Specific number/);
+  assert.equal(app.document.activeElement, app.element('[data-claim="0"] h3'));
+  await app.element('#copyBtn').listeners.click();
+  assert.match(app.copied[0], /The library sold 40 tickets/);
+});
+
+test('splitting inserts a claim in place without duplicating evidence or losing the next claim', () => {
+  const app = loadApp();
+  app.element('#claimInput').value = 'The library sold 40 tickets and is always open. The library closed last March.';
+  app.element('#analyzeBtn').listeners.click();
+  submitSource(app);
+  openEditor(app);
+  const first = app.element('#firstClaim');
+  first.selectionStart = first.value.indexOf('and');
+  app.element('#splitClaim').listeners.click();
+  assert.equal(first.value, 'The library sold 40 tickets');
+  assert.equal(app.element('#secondClaim').value, 'and is always open');
+  app.element('#secondClaim').value = 'The library is always open';
+  saveEdit(app);
+
+  const [{ claims }] = JSON.parse(app.storage.get('claimlens-local-history'));
+  assert.deepEqual(claims.map(c => c.text), ['The library sold 40 tickets', 'The library is always open', 'The library closed last March']);
+  assert.deepEqual(claims.map(c => c.evidence.length), [1, 0, 0]);
+  assert.deepEqual(claims[0].flags, ['number']);
+  assert.deepEqual(claims[1].flags, ['absolute']);
+  assert.equal(claims[1].query, 'library open');
+  assert.equal(app.element('#sourcedCount').textContent, '1 / 3');
+  openEditor(app, 1);
+  assert.equal(app.element('#firstClaim').value, claims[1].text);
+  assert.equal(app.element('#secondClaim').disabled, true);
+});
+
+test('line breaks in both edited parts stay inside the copied headings', async () => {
+  const app = loadApp();
+  app.element('#claimInput').value = example;
+  app.element('#analyzeBtn').listeners.click();
+  openEditor(app);
+  const first = app.element('#firstClaim');
+  first.value = '  The library\nsold 40 tickets  and is\r\nalways open ';
+  first.selectionStart = first.value.indexOf('and');
+  app.element('#splitClaim').listeners.click();
+  saveEdit(app);
+  await app.element('#copyBtn').listeners.click();
+  assert.match(app.copied[0], /^## 1\. The library sold 40 tickets$/m);
+  assert.match(app.copied[0], /^## 2\. and is always open$/m);
+});
+
+test('an edit is still copyable when storage is blocked', async () => {
+  const app = loadApp({ writeFails: true });
+  app.element('#claimInput').value = example;
+  app.element('#analyzeBtn').listeners.click();
+  openEditor(app);
+  app.element('#firstClaim').value = 'Local <edition>';
+  saveEdit(app);
+  assert.match(app.element('#toast').textContent, /not saved/i);
+  assert.match(app.element('#claimsList').innerHTML, /Local &lt;edition&gt;/);
+  await app.element('#copyBtn').listeners.click();
+  assert.match(app.copied[0], /Local <edition>/);
+});
 
 test('a claim offers image export and a description limited to the first three source names', async () => {
   const app = loadApp();
@@ -291,4 +469,37 @@ test('manually marked opinions preserve sources without attributing opinion stat
   assert.match(description(), /Sample source/);
   toggleOpinion();
   assert.match(description(), /Status from reader-added sources: Supported/);
+});
+
+test('edited and split claims export their current text and only their own sources', async () => {
+  const app = loadApp();
+  app.element('#claimInput').value = example;
+  app.element('#analyzeBtn').listeners.click();
+  submitSource(app);
+  openEditor(app);
+  const first = app.element('#firstClaim');
+  first.value = 'The imaginary library sold 40 tickets and is always open';
+  first.selectionStart = first.value.indexOf('and');
+  app.element('#splitClaim').listeners.click();
+  app.element('#secondClaim').value = 'The imaginary library is always open';
+  saveEdit(app);
+
+  const firstDescription = app.evaluate('imageDescription(current.claims[0], current.isDemo)');
+  const secondDescription = app.evaluate('imageDescription(current.claims[1], current.isDemo)');
+  assert.match(firstDescription, /Claim: The imaginary library sold 40 tickets/);
+  assert.match(firstDescription, /Sample source/);
+  assert.doesNotMatch(firstDescription, /reading room|always open/);
+  assert.match(secondDescription, /Claim: The imaginary library is always open/);
+  assert.match(secondDescription, /Source names: none added/);
+  assert.doesNotMatch(secondDescription, /Sample source|40 tickets/);
+  assert.match(app.element('#claimsList').innerHTML, /<mark>40 tickets|<mark>40<sup/);
+  assert.match(app.element('#claimsList').innerHTML, /<mark>always<sup/);
+
+  const [saved] = JSON.parse(app.storage.get('claimlens-local-history'));
+  const later = loadApp();
+  later.storage.set('claimlens-local-history', JSON.stringify([saved]));
+  later.navigateToHash(`#report=${saved.id}`);
+  const button = { dataset: { action: 'copy-image-description' }, closest: () => ({ dataset: { claim: '1' } }) };
+  await later.element('#claimsList').listeners.click({ target: { closest: () => button } });
+  assert.equal(later.copied[0], secondDescription);
 });

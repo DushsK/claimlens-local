@@ -15,7 +15,8 @@ It is based on [ClaimLens](https://github.com/steventeng2022/claimlens), a Tradi
 ## What it does
 
 - Splits text into up to eight claims and sets opinions aside.
-- Flags warning signs, such as unnamed sources, absolute wording, cause-and-effect claims, sensational wording and appeals to common knowledge, each with a question to answer.
+- Lets you edit a claim or split it in two. Put the cursor where the second claim starts and choose **Split at cursor**. Review both parts before saving. Existing sources stay with the first claim.
+- Flags warning signs, such as unnamed sources, absolute wording, cause-and-effect claims, sensational wording and appeals to common knowledge, each with a question to answer. The words that caused a sign are marked in the claim.
 - Suggests search words and links to Google Fact Check, Snopes, Full Fact, Google Scholar and Wikipedia.
 - Sets each claim's status from the sources you add: supported, contradicted, sources disagree, missing context, out of date or no evidence yet.
 - Copies the report as Markdown and keeps the last 12 reports in the browser.
@@ -47,7 +48,7 @@ npm test
 ## Limits
 
 - The rules match wording, not meaning. They miss some claims and flag some harmless sentences. Accuracy has not been measured.
-- It reads English text only.
+- It reads English text only. It says so when a text looks like another language, but it can miss this in a short text.
 - It cannot read a web page from its address. Paste the text instead.
 - Opening a search link sends the search words to that site. The page also loads fonts from Google Fonts.
 - Reports are saved in one browser only. If browser storage is unavailable or full, you can still edit and copy the current report, but it may not appear in History.
