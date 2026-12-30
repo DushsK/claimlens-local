@@ -40,11 +40,12 @@ const IMAGE_STYLES = {
 
 function imageCardSections(claim, isDemo) {
   const names = claim.evidence.slice(0, 3).map(item => item.title);
+  const { status, label } = claimStatus(claim);
   const sections = [{ role: 'heading', text: 'ClaimLens — Reader’s report' }];
   if (isDemo) sections.push({ role: 'example', text: 'EXAMPLE REPORT — original example sources are made up.' });
   sections.push(
     { role: 'claim', text: `Claim: ${claim.text}` },
-    { role: 'status', text: `Status from reader-added sources: ${claimStatus(claim).label}` },
+    { role: 'status', text: status === 'OPINION' ? 'Status: Opinion (not counted as a claim)' : `Status from reader-added sources: ${label}` },
     { role: 'sources', text: names.length ? `Source names (${names.length} of ${claim.evidence.length} shown):` : 'Source names: none added.' }
   );
   for (const name of names) sections.push({ role: 'source', text: `• ${name}` });

@@ -261,3 +261,34 @@ test('long words wrap without losing characters', () => {
   assert.ok(lines.every(line => [...line].length <= 10));
   assert.ok(lines.length > 1);
 });
+
+test('image description identifies automatic opinions without attributing them to sources', () => {
+  const app = loadApp();
+  app.element('#claimInput').value = 'I think this imaginary reading room is beautiful.';
+  app.element('#analyzeBtn').listeners.click();
+  assert.equal(app.evaluate('current.claims[0].opinion'), true);
+  const description = app.evaluate('imageDescription(current.claims[0], current.isDemo)');
+  assert.match(description, /Status: Opinion \(not counted as a claim\)/);
+  assert.doesNotMatch(description, /Status from reader-added sources: Opinion/);
+  assert.match(description, /Source names: none added\./);
+  assert.match(description, /Each status comes from the sources the reader added\. It is not a verdict\./);
+});
+
+test('manually marked opinions preserve sources without attributing opinion status to them', () => {
+  const app = loadApp();
+  app.element('#claimInput').value = example;
+  app.element('#analyzeBtn').listeners.click();
+  submitSource(app);
+  const button = { dataset: { action: 'toggle-opinion' }, closest: () => ({ dataset: { claim: '0' } }) };
+  function toggleOpinion() {
+    app.element('#claimsList').listeners.click({ target: { closest: () => button } });
+  }
+  const description = () => app.evaluate('imageDescription(current.claims[0], current.isDemo)');
+  assert.match(description(), /Status from reader-added sources: Supported/);
+  toggleOpinion();
+  assert.match(description(), /Status: Opinion \(not counted as a claim\)/);
+  assert.doesNotMatch(description(), /Status from reader-added sources: Opinion/);
+  assert.match(description(), /Sample source/);
+  toggleOpinion();
+  assert.match(description(), /Status from reader-added sources: Supported/);
+});
